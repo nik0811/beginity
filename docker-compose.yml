@@ -1,0 +1,364 @@
+# Beginity: the whole stack on one machine.
+#
+#   cp .env.example .env      # fill it in
+#   docker compose up -d --build
+#
+# Web app   http://<PUBLIC_HOST>:3000
+# Core API  http://<PUBLIC_HOST>:8080/graphql   (the mobile app's BEGINITY_CORE_GRAPHQL_URL)
+#
+# This file is for development, demos and testing: plain HTTP, one PostgreSQL,
+# one Redis, single-node storage. It is not a production deployment.
+
+name: beginity
+
+x-backend-build: &backend-build
+  context: ./beginity-backend
+
+services:
+  # ------------------------------------------------------------------ setup
+  # Runs once before anything else: writes the storage identities from .env
+  # (the admin, and the media service limited to its own bucket) and makes the
+  # sign-in code folder writable by the API's unprivileged user.
+  setup:
+    image: busybox:1.37
+    restart: "no"
+    environment:
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env}
+      MEDIA_S3_ACCESS_KEY_ID: ${MEDIA_S3_ACCESS_KEY_ID:?set MEDIA_S3_ACCESS_KEY_ID in .env}
+      MEDIA_S3_SECRET_ACCESS_KEY: ${MEDIA_S3_SECRET_ACCESS_KEY:?set MEDIA_S3_SECRET_ACCESS_KEY in .env}
+      S3_BUCKET: ${S3_BUCKET:-beginity-media}
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        cat > /config/s3.json <<JSON
+        {
+          "identities": [
+            {
+              "name": "admin",
+              "credentials": [{ "accessKey": "$$S3_ACCESS_KEY_ID", "secretKey": "$$S3_SECRET_ACCESS_KEY" }],
+              "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+            },
+            {
+              "name": "media-service",
+              "credentials": [{ "accessKey": "$$MEDIA_S3_ACCESS_KEY_ID", "secretKey": "$$MEDIA_S3_SECRET_ACCESS_KEY" }],
+              "actions": ["Read:$$S3_BUCKET", "Write:$$S3_BUCKET", "List:$$S3_BUCKET"]
+            }
+          ]
+        }
+        JSON
+        chmod 0444 /config/s3.json
+        mkdir -p /mail
+        chown 65532:65532 /mail 2>/dev/null || chmod 0777 /mail
+    volumes:
+      - storage_config:/config
+      - ${DEV_MAIL_DIR:-./.dev-mail}:/mail
+    networks: [backend]
+
+  # ------------------------------------------------------------ dependencies
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-beginity}
+      POSTGRES_USER: ${POSTGRES_USER:-beginity_migration}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      BEGINITY_RUNTIME_PASSWORD: ${BEGINITY_RUNTIME_PASSWORD:?set BEGINITY_RUNTIME_PASSWORD in .env}
+      BEGINITY_MEDIA_DB_PASSWORD: ${BEGINITY_MEDIA_DB_PASSWORD:?set BEGINITY_MEDIA_DB_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\" --protected-mode yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.55
+    restart: unless-stopped
+    command: ["mini", "-dir=/data", "-s3.config=/etc/seaweedfs/s3.json"]
+    environment:
+      S3_BUCKET: ${S3_BUCKET:-beginity-media}
+    ports:
+      # Browsers and phones upload straight to storage with presigned URLs.
+      - "${BIND_ADDR:-127.0.0.1}:${S3_PORT:-8333}:8333"
+    volumes:
+      - seaweedfs_data:/data
+      - storage_config:/etc/seaweedfs:ro
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
+
+  # Creates the two least-privilege runtime roles (beginity_runtime for the API,
+  # beginity_media for the media service) and keeps their passwords in step with
+  # .env. Safe to run on every start.
+  db-roles:
+    image: postgres:16-alpine
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-beginity_migration}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-beginity}
+      BEGINITY_RUNTIME_PASSWORD: ${BEGINITY_RUNTIME_PASSWORD}
+      BEGINITY_MEDIA_DB_PASSWORD: ${BEGINITY_MEDIA_DB_PASSWORD}
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        psql -v ON_ERROR_STOP=1 -q \
+          -v runtime_password="$$BEGINITY_RUNTIME_PASSWORD" -v media_password="$$BEGINITY_MEDIA_DB_PASSWORD" -v db="$$PGDATABASE" <<'SQL'
+        SELECT 'CREATE ROLE beginity_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT'
+          WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'beginity_runtime') \gexec
+        SELECT 'CREATE ROLE beginity_media LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT'
+          WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'beginity_media') \gexec
+        SELECT format('ALTER ROLE beginity_runtime PASSWORD %L', :'runtime_password') \gexec
+        SELECT format('ALTER ROLE beginity_media PASSWORD %L', :'media_password') \gexec
+        SELECT format('GRANT CONNECT ON DATABASE %I TO beginity_runtime, beginity_media', :'db') \gexec
+        GRANT USAGE ON SCHEMA public TO beginity_runtime;
+        SQL
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+
+  # -------------------------------------------------------------- migrations
+  migrate:
+    build: *backend-build
+    image: beginity/core-api:local
+    restart: "no"
+    entrypoint: ["/beginity-migrate", "up"]
+    environment:
+      APP_ENV: development
+      MIGRATION_DATABASE_URL: postgres://${POSTGRES_USER:-beginity_migration}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-beginity}?sslmode=disable
+    depends_on:
+      db-roles:
+        condition: service_completed_successfully
+    networks: [backend]
+
+  media-migrate:
+    build:
+      <<: *backend-build
+      dockerfile: Dockerfile.media
+      target: media-api
+    image: beginity/media-api:local
+    restart: "no"
+    entrypoint: ["/media-migrate", "up"]
+    environment:
+      APP_ENV: development
+      MEDIA_MIGRATION_DATABASE_URL: postgres://${POSTGRES_USER:-beginity_migration}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-beginity}?sslmode=disable
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend]
+
+  # ---------------------------------------------------------------- core API
+  api:
+    build: *backend-build
+    image: beginity/core-api:local
+    restart: unless-stopped
+    environment:
+      APP_ENV: development
+      HTTP_ADDR: 0.0.0.0:8080
+      DATABASE_URL: postgres://beginity_runtime:${BEGINITY_RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-beginity}?sslmode=disable
+      REDIS_URL: redis://default:${REDIS_PASSWORD}@redis:6379/0
+      # Only the web server's forwarded client addresses are believed (rate limits).
+      TRUSTED_PROXY_CIDRS: ${WEB_CONTAINER_IP:-172.30.7.10}
+      WEB_ORIGINS: http://${PUBLIC_HOST:-localhost}:${WEB_PORT:-3000},http://localhost:${WEB_PORT:-3000},http://127.0.0.1:${WEB_PORT:-3000}
+      AUTH_PEPPER: ${AUTH_PEPPER:?set AUTH_PEPPER in .env}
+      PII_ENCRYPTION_KEY: ${PII_ENCRYPTION_KEY:?set PII_ENCRYPTION_KEY in .env}
+      MAILER: ${MAILER:-dev-file}
+      DEV_MAIL_DIR: /mail
+      MAILGUN_DOMAIN: ${MAILGUN_DOMAIN:-}
+      MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
+      MAILGUN_FROM: ${MAILGUN_FROM:-}
+      MAILGUN_API_BASE: ${MAILGUN_API_BASE:-}
+      SMTP_ADDR: ${SMTP_ADDR:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_FROM: ${TWILIO_FROM:-}
+      FIREBASE_CREDENTIALS: ${FIREBASE_CREDENTIALS:-}
+      # Automatic content check on a model you host (see .env.example). Unset = off.
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_TIMEOUT_MS: ${AI_TIMEOUT_MS:-}
+      AI_MODERATION_ON_ERROR: ${AI_MODERATION_ON_ERROR:-}
+      AI_THINKING: ${AI_THINKING:-}
+      # A slower reasoning model for a second look at held text (see .env.example). Unset = off.
+      AI_REASONING_MODEL: ${AI_REASONING_MODEL:-}
+      AI_REASONING_BASE_URL: ${AI_REASONING_BASE_URL:-}
+      AI_REASONING_API_KEY: ${AI_REASONING_API_KEY:-}
+      AI_REASONING_TIMEOUT_MS: ${AI_REASONING_TIMEOUT_MS:-}
+      AI_REASONING_THINKING: ${AI_REASONING_THINKING:-}
+      # Accounts that get the admin role (comma-separated emails).
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      MEDIA_GRANT_KEY_ID: ${MEDIA_GRANT_KEY_ID:-k1}
+      MEDIA_GRANT_SIGNING_KEY: ${MEDIA_GRANT_SIGNING_KEY:?set MEDIA_GRANT_SIGNING_KEY in .env}
+      MEDIA_RECEIPT_PUBLIC_KEYS: ${MEDIA_RECEIPT_KEY_ID:-k1}:${MEDIA_RECEIPT_PUBLIC_KEY:?set MEDIA_RECEIPT_PUBLIC_KEY in .env}
+      # Given to clients: where their browser or phone reaches the media service.
+      MEDIA_PUBLIC_BASE_URL: http://${PUBLIC_HOST:-localhost}:${MEDIA_PORT:-8090}
+      # Used by the API itself, inside the Docker network.
+      MEDIA_INTERNAL_URL: http://media-api:8090
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${API_PORT:-8080}:8080"
+    volumes:
+      - ${DEV_MAIL_DIR:-./.dev-mail}:/mail
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      media-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    networks: [backend]
+
+  # ----------------------------------------------------------- media service
+  media-api:
+    build:
+      <<: *backend-build
+      dockerfile: Dockerfile.media
+      target: media-api
+    image: beginity/media-api:local
+    restart: unless-stopped
+    environment: &media-env
+      APP_ENV: development
+      MEDIA_HTTP_ADDR: 0.0.0.0:8090
+      MEDIA_METRICS_ADDR: 127.0.0.1:9090
+      MEDIA_WORKER_METRICS_ADDR: 127.0.0.1:9091
+      MEDIA_DATABASE_URL: postgres://beginity_media:${BEGINITY_MEDIA_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-beginity}?sslmode=disable
+      MEDIA_REDIS_URL: redis://default:${REDIS_PASSWORD}@redis:6379/0
+      MEDIA_S3_ENDPOINT: http://seaweedfs:8333
+      # Presigned upload and playback URLs are made for this address.
+      MEDIA_S3_PUBLIC_ENDPOINT: http://${PUBLIC_HOST:-localhost}:${S3_PORT:-8333}
+      MEDIA_S3_BUCKET: ${S3_BUCKET:-beginity-media}
+      MEDIA_S3_ACCESS_KEY_ID: ${MEDIA_S3_ACCESS_KEY_ID}
+      MEDIA_S3_SECRET_ACCESS_KEY: ${MEDIA_S3_SECRET_ACCESS_KEY}
+      MEDIA_S3_PATH_STYLE: "true"
+      MEDIA_GRANT_PUBLIC_KEYS: ${MEDIA_GRANT_KEY_ID:-k1}:${MEDIA_GRANT_PUBLIC_KEY:?set MEDIA_GRANT_PUBLIC_KEY in .env}
+      MEDIA_RECEIPT_KEY_ID: ${MEDIA_RECEIPT_KEY_ID:-k1}
+      MEDIA_RECEIPT_SIGNING_KEY: ${MEDIA_RECEIPT_SIGNING_KEY:?set MEDIA_RECEIPT_SIGNING_KEY in .env}
+      MEDIA_SESSION_KEY: ${MEDIA_SESSION_KEY:?set MEDIA_SESSION_KEY in .env}
+      MEDIA_PLAYBACK_KEY: ${MEDIA_PLAYBACK_KEY:?set MEDIA_PLAYBACK_KEY in .env}
+      MEDIA_DELIVERY_MODE: presigned
+      MEDIA_PUBLIC_BASE_URL: http://${PUBLIC_HOST:-localhost}:${MEDIA_PORT:-8090}
+      MEDIA_WEB_ORIGINS: http://${PUBLIC_HOST:-localhost}:${WEB_PORT:-3000},http://localhost:${WEB_PORT:-3000},http://127.0.0.1:${WEB_PORT:-3000}
+      MEDIA_WORKER_CONCURRENCY: ${MEDIA_WORKER_CONCURRENCY:-2}
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${MEDIA_PORT:-8090}:8090"
+    depends_on:
+      media-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_started
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    # Playlists are rewritten through a scratch file before they are served.
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    networks: [backend]
+
+  media-worker:
+    build:
+      <<: *backend-build
+      dockerfile: Dockerfile.media
+      target: media-worker
+    image: beginity/media-worker:local
+    restart: unless-stopped
+    environment:
+      <<: *media-env
+      # The models that look at photos and video frames and listen to podcasts and
+      # soundtracks (see .env.example). Unset = off. Only the worker gets these: the media
+      # API never talks to a model. AI_MODEL and AI_THINKING are here because the text model
+      # judges what the audio model wrote down.
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_THINKING: ${AI_THINKING:-}
+      AI_AUDIO_MODEL: ${AI_AUDIO_MODEL:-}
+      AI_AUDIO_BASE_URL: ${AI_AUDIO_BASE_URL:-}
+      AI_AUDIO_API_KEY: ${AI_AUDIO_API_KEY:-}
+      AI_AUDIO_TIMEOUT_MS: ${AI_AUDIO_TIMEOUT_MS:-}
+      AI_VISION_MODEL: ${AI_VISION_MODEL:-}
+      AI_VISION_BASE_URL: ${AI_VISION_BASE_URL:-}
+      AI_VISION_API_KEY: ${AI_VISION_API_KEY:-}
+      AI_VISION_TIMEOUT_MS: ${AI_VISION_TIMEOUT_MS:-}
+      AI_VISION_THINKING: ${AI_VISION_THINKING:-}
+      AI_MODERATION_ON_ERROR: ${AI_MODERATION_ON_ERROR:-}
+      MEDIA_VISION_FRAMES: ${MEDIA_VISION_FRAMES:-}
+      MEDIA_VISION_WAIT_MINUTES: ${MEDIA_VISION_WAIT_MINUTES:-}
+    # Scratch space for FFmpeg; the rest of the filesystem is read-only.
+    tmpfs:
+      - /work:size=${MEDIA_WORK_SIZE:-4g},uid=10001,mode=0700
+    depends_on:
+      media-migrate:
+        condition: service_completed_successfully
+      seaweedfs:
+        condition: service_started
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    networks: [backend]
+
+  # --------------------------------------------------------------------- web
+  web:
+    build:
+      context: ./beginity-app
+    image: beginity/web:local
+    restart: unless-stopped
+    environment:
+      # Server-side only: the browser talks to this app, which calls the API.
+      CORE_GRAPHQL_URL: http://api:8080/graphql
+      WEB_PUBLIC_ORIGINS: http://${PUBLIC_HOST:-localhost}:${WEB_PORT:-3000},http://localhost:${WEB_PORT:-3000},http://127.0.0.1:${WEB_PORT:-3000}
+      # Plain HTTP here, so session cookies cannot be Secure. Set to true behind HTTPS.
+      BEGINITY_COOKIE_SECURE: ${BEGINITY_COOKIE_SECURE:-false}
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_started
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      backend:
+        ipv4_address: ${WEB_CONTAINER_IP:-172.30.7.10}
+
+volumes:
+  postgres_data:
+  redis_data:
+  seaweedfs_data:
+  storage_config:
+
+networks:
+  backend:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${DOCKER_SUBNET:-172.30.7.0/24}
