@@ -4,9 +4,4 @@
 !.env.example
 .dev-mail/
 
-# Each app is its own repository
-/beginity-app/
-/beginity-backend/
-/beginity-mb-app/
-
 .DS_Store

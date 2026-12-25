@@ -1,0 +1,735 @@
+# Product domains. Every field is authorized server-side; lists are cursor
+# paginated (first ≤ 50). Timestamps are RFC 3339 strings.
+
+extend type Query {
+  profile(username: String!): Profile
+  myProfile: Profile
+  followers(username: String!, page: PageInput): ProfilePage!
+  following(username: String!, page: PageInput): ProfilePage!
+  network: Network!
+
+  feed(tab: FeedTab!, page: PageInput): PostPage!
+  post(id: ID!): Post
+  comments(postId: ID!, page: PageInput): CommentPage!
+  userPosts(username: String!, page: PageInput): PostPage!
+  topics: [Topic!]!
+  topicPosts(topic: String!, page: PageInput): PostPage!
+  saved(page: PageInput): SavedPage!
+
+  mediaFeed(kind: MediaKind!, category: String, page: PageInput): MediaPage!
+  userMedia(username: String!, kind: MediaKind!, page: PageInput): MediaPage!
+  mediaItem(id: ID!): MediaItem
+
+  stories(tab: StoryTab!, page: PageInput): StoryPage!
+  story(id: ID!): Story
+  myStories(page: PageInput): StoryPage!
+  "Published stories by one member."
+  userStories(username: String!, page: PageInput): StoryPage!
+
+  groups(filter: GroupFilter!, page: PageInput): GroupPage!
+  group(id: ID!): Group
+  groupPosts(groupId: ID!, page: PageInput): PostPage!
+
+  conversations(page: PageInput): ConversationPage!
+  conversation(id: ID!): Conversation
+  messages(conversationId: ID!, page: PageInput): MessagePage!
+
+  notifications(page: PageInput): NotificationPage!
+  unreadNotificationCount: Int!
+
+  startup(slug: String!): Startup
+  startups(page: PageInput): StartupPage!
+  myStartups: [Startup!]!
+  opportunities(kind: OpportunityKind, page: PageInput): OpportunityPage!
+  opportunity(id: ID!): Opportunity
+  "All opportunities of a startup, including drafts. Founders and admins only."
+  startupOpportunities(startupId: ID!): [Opportunity!]!
+  myApplications(page: PageInput): ApplicationPage!
+  opportunityApplications(opportunityId: ID!, page: PageInput): ApplicationPage!
+
+  search(query: String!, page: PageInput): SearchResults!
+  suggestedPeople(page: PageInput): ProfilePage!
+  matches: [Match!]!
+
+  settings: Settings!
+  exportMyData: String!
+  reportsQueue(page: PageInput): ReportPage!
+  """What the automatic content check held for a person to decide (OPEN) or refused (BLOCKED). Staff only."""
+  moderationCases(status: ModerationCaseStatus!, page: PageInput): ModerationCasePage!
+  """The moderators and admins, admins first. Admins only."""
+  staff: [StaffMember!]!
+  """
+  Towns and cities anywhere in the world whose name matches what was typed, most populous
+  first, as labels such as "Pune, India". For the location pickers. Signed-in members only.
+  """
+  places(query: String!): [String!]!
+}
+
+extend type Mutation {
+  # profiles & onboarding
+  upsertProfile(input: ProfileInput!): Profile!
+  saveOnboardingProgress(step: Int!): Boolean!
+  completeOnboarding: Profile!
+  setProfileImage(kind: ProfileImageKind!, receipt: String!): Profile!
+  "Sends a one-time SMS code to the signed-in account's saved phone number."
+  startPhoneVerification: Boolean!
+  "Confirms the SMS code and marks that saved number verified."
+  verifyPhoneCode(code: String!): Boolean!
+
+  # network
+  follow(userId: ID!): Relationship!
+  unfollow(userId: ID!): Relationship!
+  requestConnection(userId: ID!): Relationship!
+  respondToConnection(userId: ID!, accept: Boolean!): Relationship!
+  removeConnection(userId: ID!): Relationship!
+  block(userId: ID!): Boolean!
+  unblock(userId: ID!): Boolean!
+
+  # posts
+  createPost(input: PostInput!): Post!
+  editPost(id: ID!, body: String!, topic: String): Post!
+  deletePost(id: ID!): Boolean!
+  setLiked(postId: ID!, liked: Boolean!): Post!
+  addComment(postId: ID!, body: String!, parentId: ID): Comment!
+  deleteComment(id: ID!): Boolean!
+  setSaved(targetType: SavedType!, targetId: ID!, saved: Boolean!): Boolean!
+
+  # media
+  publishMedia(input: PublishMediaInput!): MediaItem!
+  updateMedia(id: ID!, input: UpdateMediaInput!): MediaItem!
+  deleteMedia(id: ID!): Boolean!
+  recordMediaView(id: ID!): Boolean!
+
+  # stories
+  saveStory(input: StoryInput!): Story!
+  publishStory(id: ID!): Story!
+  unpublishStory(id: ID!): Story!
+  deleteStory(id: ID!): Boolean!
+
+  # groups
+  createGroup(input: GroupInput!): Group!
+  updateGroup(id: ID!, input: GroupInput!): Group!
+  joinGroup(id: ID!): Group!
+  leaveGroup(id: ID!): Boolean!
+  inviteToGroup(id: ID!, userIds: [ID!]!): Group!
+  removeGroupMember(id: ID!, userId: ID!): Group!
+
+  # messaging
+  startConversation(userId: ID!): Conversation!
+  "body may be empty when mediaId is a photo the sender published."
+  sendMessage(conversationId: ID!, body: String!, clientId: String, mediaId: ID): Message!
+  markConversationRead(id: ID!): Boolean!
+
+  # notifications
+  markNotificationRead(id: ID!): Boolean!
+  markAllNotificationsRead: Int!
+  "Stores the Firebase token for this phone so Beginity can deliver pushes."
+  registerPushDevice(token: String!, platform: String!): Boolean!
+  unregisterPushDevice(token: String!): Boolean!
+
+  # startups & opportunities
+  saveStartup(input: StartupInput!): Startup!
+  setStartupStatus(id: ID!, status: PublishStatus!): Startup!
+  addStartupMember(startupId: ID!, userId: ID!, role: StartupRole!, title: String): Startup!
+  removeStartupMember(startupId: ID!, userId: ID!): Startup!
+  postStartupUpdate(startupId: ID!, title: String!, body: String!): StartupUpdate!
+  setFollowStartup(startupId: ID!, following: Boolean!): Startup!
+  saveOpportunity(input: OpportunityInput!): Opportunity!
+  setOpportunityStatus(id: ID!, status: OpportunityStatus!): Opportunity!
+  applyToOpportunity(opportunityId: ID!, pitch: String!): Application!
+  withdrawApplication(id: ID!): Application!
+  setApplicationStatus(id: ID!, status: ApplicationStatus!): Application!
+
+  # matches
+  decideMatch(userId: ID!, decision: MatchDecision!): Boolean!
+  resetMatches: Int!
+
+  # settings & account
+  updateSettings(input: SettingsInput!): Settings!
+  deleteAccount(confirmEmail: String!): Boolean!
+
+  # moderation
+  report(targetType: ReportTarget!, targetId: ID!, reason: ReportReason!, details: String): Boolean!
+  resolveReport(id: ID!, action: ModerationAction!): Boolean!
+  """Staff decide a case: approve publishes what the member sent; otherwise it stays refused. The member is notified."""
+  decideModerationCase(id: ID!, approve: Boolean!): Boolean!
+  """Make a member a moderator or an admin, or end their staff role (MEMBER). Admins only; an admin cannot change their own role."""
+  setStaffRole(username: String!, role: StaffRole!): Boolean!
+}
+
+input PageInput {
+  first: Int
+  after: String
+}
+
+enum FeedTab { FOR_YOU FOLLOWING }
+enum StoryTab { FEATURED LATEST }
+enum GroupFilter { MINE DISCOVER }
+enum SavedType { POST STORY MEDIA OPPORTUNITY }
+enum ProfileImageKind { AVATAR BANNER }
+enum PostAudience { PUBLIC CONNECTIONS GROUP }
+enum MediaVisibility { PUBLIC CONNECTIONS GROUPS PEOPLE PRIVATE }
+enum GroupAccess { OPEN INVITE_ONLY }
+enum ConnectionState { NONE CONNECTED REQUESTED INCOMING SELF }
+enum PublishStatus { DRAFT PUBLISHED }
+enum StartupRole { FOUNDER ADMIN MEMBER }
+enum OpportunityKind { CO_FOUNDER HIRING INVESTMENT COLLABORATION }
+enum OpportunityStatus { DRAFT OPEN CLOSED }
+enum ApplicationStatus { SUBMITTED IN_REVIEW INTERVIEW DECLINED ACCEPTED WITHDRAWN }
+enum MatchDecision { CONNECT PASS }
+enum ReportTarget { USER POST COMMENT STORY MEDIA STARTUP OPPORTUNITY GROUP MESSAGE }
+enum ReportReason { SPAM HARASSMENT HATE VIOLENCE SEXUAL MISINFORMATION SCAM IMPERSONATION INTELLECTUAL_PROPERTY OTHER }
+enum ModerationAction { REMOVE_CONTENT DISMISS }
+enum ModerationCaseStatus { OPEN BLOCKED APPROVED REJECTED }
+enum StaffRole { MEMBER MODERATOR ADMIN }
+
+type Image {
+  "Short-lived, cacheable URL served by the media service."
+  url: String!
+  width: Int
+  height: Int
+}
+
+type Relationship {
+  isSelf: Boolean!
+  following: Boolean!
+  followsYou: Boolean!
+  connection: ConnectionState!
+  blocked: Boolean!
+}
+
+type ProfileSummary {
+  id: ID!
+  username: String!
+  name: String!
+  headline: String!
+  avatar: Image
+  verified: Boolean!
+}
+
+type Profile {
+  id: ID!
+  username: String!
+  name: String!
+  headline: String!
+  bio: String!
+  location: String!
+  memberType: String!
+  goals: [String!]!
+  skills: [String!]!
+  interests: [String!]!
+  experience: String!
+  avatar: Image
+  banner: Image
+  verified: Boolean!
+  followerCount: Int
+  followingCount: Int
+  connectionCount: Int!
+  onboardingStep: Int!
+  onboardingCompleted: Boolean!
+  relationship: Relationship!
+  startups: [StartupSummary!]!
+  createdAt: String!
+  "E.164 phone number. Only ever returned to the profile's owner; null for everyone else."
+  phone: String
+  "ISO 3166-1 alpha-2 country the owner picked for the number. Owner only."
+  phoneCountry: String
+  "True only for the owner, after they confirm the SMS code for the stored number."
+  phoneVerified: Boolean!
+}
+
+input ProfileInput {
+  username: String!
+  name: String!
+  headline: String
+  bio: String
+  location: String
+  memberType: String
+  goals: [String!]
+  skills: [String!]
+  interests: [String!]
+  experience: String
+  "E.164, e.g. +14155550123. Omit to keep the stored number; an empty string removes it."
+  phone: String
+  "ISO 3166-1 alpha-2, e.g. IN. Stored with the number."
+  phoneCountry: String
+}
+
+type ProfilePage {
+  items: [Profile!]!
+  nextCursor: String
+}
+
+type Network {
+  connections: [Profile!]!
+  incoming: [Profile!]!
+  outgoing: [Profile!]!
+  suggestions: [Profile!]!
+}
+
+type Post {
+  id: ID!
+  author: ProfileSummary!
+  body: String!
+  topic: String
+  media: MediaItem
+  audience: PostAudience!
+  groupId: ID
+  likeCount: Int!
+  commentCount: Int!
+  liked: Boolean!
+  saved: Boolean!
+  canEdit: Boolean!
+  """
+  True while only its author can see it: the automatic check set it aside and has not
+  finished, or staff have not decided. It turns public by itself, and the author is told.
+  """
+  pending: Boolean!
+  """
+  Why this is not public yet, shown only to its author. Empty when the post is live.
+  """
+  pendingReason: String
+  createdAt: String!
+  editedAt: String
+}
+
+input PostInput {
+  body: String!
+  topic: String
+  audience: PostAudience!
+  groupId: ID
+  "media item id from publishMedia (image or video)"
+  mediaId: ID
+}
+
+type PostPage {
+  items: [Post!]!
+  nextCursor: String
+}
+
+type Comment {
+  id: ID!
+  postId: ID!
+  parentId: ID
+  author: ProfileSummary!
+  body: String!
+  canDelete: Boolean!
+  "True while only its author can see it; see Post.pending."
+  pending: Boolean!
+  "Why this is not public yet, shown only to its author. Empty when the comment is live."
+  pendingReason: String
+  createdAt: String!
+}
+
+type CommentPage {
+  items: [Comment!]!
+  nextCursor: String
+}
+
+type Topic {
+  label: String!
+  postCount: Int!
+}
+
+type MediaItem {
+  id: ID!
+  kind: MediaKind!
+  owner: ProfileSummary!
+  title: String!
+  description: String!
+  category: String!
+  showName: String!
+  episodeNumber: Int
+  visibility: MediaVisibility!
+  audienceGroupIds: [ID!]!
+  audienceUserIds: [ID!]!
+  durationMs: Int64
+  viewCount: Int64!
+  poster: Image
+  image: Image
+  "Grant for GET {mediaBaseUrl}/v1/assets/{id}/playback (HLS + resume position)."
+  playGrant: String!
+  mediaBaseUrl: String!
+  saved: Boolean!
+  canEdit: Boolean!
+  createdAt: String!
+}
+
+input PublishMediaInput {
+  "Receipt from the media service once the asset is processed."
+  receipt: String!
+  title: String
+  description: String
+  category: String
+  showName: String
+  episodeNumber: Int
+  visibility: MediaVisibility!
+  audienceGroupIds: [ID!]
+  audienceUserIds: [ID!]
+}
+
+input UpdateMediaInput {
+  title: String
+  description: String
+  category: String
+  visibility: MediaVisibility
+  audienceGroupIds: [ID!]
+  audienceUserIds: [ID!]
+}
+
+type MediaPage {
+  items: [MediaItem!]!
+  nextCursor: String
+}
+
+type SavedItem {
+  type: SavedType!
+  savedAt: String!
+  post: Post
+  story: Story
+  media: MediaItem
+  opportunity: Opportunity
+}
+
+type SavedPage {
+  items: [SavedItem!]!
+  nextCursor: String
+}
+
+type Story {
+  id: ID!
+  author: ProfileSummary!
+  title: String!
+  excerpt: String!
+  body: [String!]!
+  category: String!
+  cover: Image
+  coverMediaId: ID
+  status: String!
+  featured: Boolean!
+  readMinutes: Int!
+  saved: Boolean!
+  canEdit: Boolean!
+  publishedAt: String
+  updatedAt: String!
+}
+
+input StoryInput {
+  id: ID
+  title: String!
+  excerpt: String!
+  body: [String!]!
+  category: String!
+  coverMediaId: ID
+}
+
+type StoryPage {
+  items: [Story!]!
+  nextCursor: String
+}
+
+type Group {
+  id: ID!
+  name: String!
+  description: String!
+  access: GroupAccess!
+  memberCount: Int!
+  myRole: String
+  myStatus: String
+  members: [GroupMember!]!
+  createdAt: String!
+}
+
+type GroupMember {
+  profile: ProfileSummary!
+  role: String!
+  status: String!
+}
+
+input GroupInput {
+  name: String!
+  description: String
+  access: GroupAccess!
+  memberIds: [ID!]
+}
+
+type GroupPage {
+  items: [Group!]!
+  nextCursor: String
+}
+
+type Conversation {
+  id: ID!
+  kind: String!
+  title: String!
+  members: [ProfileSummary!]!
+  lastMessage: Message
+  unreadCount: Int!
+  updatedAt: String!
+}
+
+type ConversationPage {
+  items: [Conversation!]!
+  nextCursor: String
+}
+
+type Message {
+  id: ID!
+  conversationId: ID!
+  sender: ProfileSummary!
+  fromMe: Boolean!
+  body: String!
+  "A photo attached to this message. Visible only to people in the conversation."
+  media: MediaItem
+  clientId: String
+  createdAt: String!
+}
+
+type MessagePage {
+  items: [Message!]!
+  nextCursor: String
+}
+
+type Notification {
+  id: ID!
+  kind: String!
+  actor: ProfileSummary
+  text: String!
+  href: String!
+  read: Boolean!
+  createdAt: String!
+}
+
+type NotificationPage {
+  items: [Notification!]!
+  nextCursor: String
+}
+
+type StartupSummary {
+  id: ID!
+  slug: String!
+  name: String!
+  tagline: String!
+  logo: Image
+  verified: Boolean!
+}
+
+type Startup {
+  id: ID!
+  slug: String!
+  name: String!
+  tagline: String!
+  description: String!
+  stage: String!
+  location: String!
+  teamSize: Int!
+  industries: [String!]!
+  website: String!
+  logo: Image
+  cover: Image
+  logoMediaId: ID
+  coverMediaId: ID
+  status: String!
+  verified: Boolean!
+  followerCount: Int!
+  following: Boolean!
+  myRole: String
+  members: [StartupMember!]!
+  updates: [StartupUpdate!]!
+  openOpportunities: [Opportunity!]!
+  createdAt: String!
+}
+
+type StartupMember {
+  profile: ProfileSummary!
+  role: String!
+  title: String!
+}
+
+type StartupUpdate {
+  id: ID!
+  title: String!
+  body: String!
+  author: ProfileSummary!
+  createdAt: String!
+}
+
+input StartupInput {
+  id: ID
+  slug: String!
+  name: String!
+  tagline: String!
+  description: String
+  stage: String!
+  location: String
+  teamSize: Int
+  industries: [String!]
+  website: String
+  logoMediaId: ID
+  coverMediaId: ID
+}
+
+type StartupPage {
+  items: [Startup!]!
+  nextCursor: String
+}
+
+type Opportunity {
+  id: ID!
+  startup: StartupSummary!
+  title: String!
+  kind: OpportunityKind!
+  location: String!
+  compensation: String!
+  stage: String!
+  summary: String!
+  requirements: [String!]!
+  status: String!
+  applicationCount: Int!
+  myApplication: Application
+  canManage: Boolean!
+  saved: Boolean!
+  openedAt: String
+  createdAt: String!
+}
+
+input OpportunityInput {
+  id: ID
+  startupId: ID!
+  title: String!
+  kind: OpportunityKind!
+  location: String
+  compensation: String
+  summary: String!
+  requirements: [String!]
+}
+
+type OpportunityPage {
+  items: [Opportunity!]!
+  nextCursor: String
+}
+
+type Application {
+  id: ID!
+  opportunityId: ID!
+  opportunityTitle: String!
+  startup: StartupSummary!
+  applicant: ProfileSummary!
+  pitch: String!
+  status: ApplicationStatus!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type ApplicationPage {
+  items: [Application!]!
+  nextCursor: String
+}
+
+type SearchResults {
+  people: [Profile!]!
+  startups: [StartupSummary!]!
+  posts: [Post!]!
+  stories: [Story!]!
+  groups: [Group!]!
+}
+
+type Match {
+  profile: Profile!
+  score: Int!
+  reasons: [String!]!
+}
+
+type Settings {
+  profileVisible: Boolean!
+  showFollowers: Boolean!
+  messagesFrom: String!
+  notifyConnections: Boolean!
+  notifyOpportunities: Boolean!
+  notifyMessages: Boolean!
+  notifyEngagement: Boolean!
+  weeklyDigest: Boolean!
+  openToCofounder: Boolean!
+  openToInvesting: Boolean!
+  locationRadius: String!
+  theme: String!
+  email: String!
+}
+
+input SettingsInput {
+  profileVisible: Boolean
+  showFollowers: Boolean
+  messagesFrom: String
+  notifyConnections: Boolean
+  notifyOpportunities: Boolean
+  notifyMessages: Boolean
+  notifyEngagement: Boolean
+  weeklyDigest: Boolean
+  openToCofounder: Boolean
+  openToInvesting: Boolean
+  locationRadius: String
+  theme: String
+}
+
+type Report {
+  id: ID!
+  reporter: ProfileSummary!
+  targetType: String!
+  targetId: ID!
+  reason: String!
+  details: String!
+  status: String!
+  createdAt: String!
+}
+
+type ReportPage {
+  items: [Report!]!
+  nextCursor: String
+}
+
+"""Text a member tried to publish that the automatic check did not let through."""
+type ModerationCase {
+  id: ID!
+  author: ProfileSummary!
+  "Where it was headed: post, comment, story, opportunity, startup, startup_update, group, profile, media or profile_image."
+  surface: String!
+  content: String!
+  "hold (unsure) or block (clearly against the rules)."
+  decision: String!
+  category: String!
+  reason: String!
+  status: ModerationCaseStatus!
+  createdAt: String!
+  "Set when the case is about a picture or video the visual check held or refused."
+  media: ModerationMedia
+}
+
+"""
+An upload the automatic check of pictures, video and audio held or refused. It is not
+published anywhere: these short-lived links are the only way to see or hear it, and only
+staff receive them.
+"""
+type ModerationMedia {
+  id: ID!
+  kind: MediaKind!
+  "The picture itself, or a video's poster frame. Null for a podcast episode."
+  image: Image
+  "Videos and podcast episodes: grant for GET {mediaBaseUrl}/v1/assets/{id}/playback."
+  playGrant: String
+  mediaBaseUrl: String!
+}
+
+type ModerationCasePage {
+  items: [ModerationCase!]!
+  nextCursor: String
+}
+
+"""Someone who helps run the platform."""
+type StaffMember {
+  profile: ProfileSummary!
+  role: StaffRole!
+  "True when the admin role comes from ADMIN_EMAILS in the server settings; it cannot be changed in the app."
+  configured: Boolean!
+  "True for the admin asking."
+  self: Boolean!
+}

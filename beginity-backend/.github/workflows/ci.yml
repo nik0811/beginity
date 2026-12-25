@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: beginity
+          POSTGRES_USER: beginity_migration
+          POSTGRES_PASSWORD: local-only-migration-password
+          BEGINITY_RUNTIME_PASSWORD: local-only-runtime-password
+          BEGINITY_MEDIA_DB_PASSWORD: local-only-media-db-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U beginity_migration -d beginity"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      APP_ENV: test
+      MIGRATION_DATABASE_URL: postgres://beginity_migration:local-only-migration-password@127.0.0.1:5432/beginity?sslmode=disable
+      MEDIA_MIGRATION_DATABASE_URL: postgres://beginity_migration:local-only-migration-password@127.0.0.1:5432/beginity?sslmode=disable
+      PGPASSWORD: local-only-migration-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Formatting
+        run: test -z "$(gofmt -l ./cmd ./graph ./internal)"
+      - run: go vet ./...
+      - name: Database roles and migrations
+        run: |
+          POSTGRES_DB=beginity POSTGRES_USER=beginity_migration \
+          BEGINITY_RUNTIME_PASSWORD=local-only-runtime-password BEGINITY_MEDIA_DB_PASSWORD=local-only-media-db-password \
+          PGHOST=127.0.0.1 sh deploy/postgres-init/010-runtime-role.sh
+          go run ./cmd/migrate up
+          go run ./cmd/media-migrate up
+      # The integration suites reach Redis with the local development password.
+      - name: Redis password
+        run: redis-cli -h 127.0.0.1 config set requirepass local-only-redis-password
+      - name: Unit and core integration tests (race detector)
+        run: BEGINITY_CORE_IT=1 go test -race ./...
+      # The media suite (BEGINITY_MEDIA_IT=1) also needs S3 storage and FFmpeg; run
+      # it before releases as described in README.md.
+  vulnerabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

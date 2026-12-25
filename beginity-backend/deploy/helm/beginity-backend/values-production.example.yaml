@@ -1,0 +1,38 @@
+# Overrides for serving real users from your own server. Copy to values-production.yaml,
+# adjust, and pass it to Helm after the defaults:
+#
+#   HELM_VALUES=deploy/helm/beginity-backend/values-production.yaml deploy/helm/install.sh
+
+# Everything goes through Traefik (HTTPS). No service is published on a node port, so
+# nobody can reach the API, the media service or storage over plain HTTP, or hand the
+# API a forged X-Forwarded-For to dodge the per-address rate limits.
+api:
+  service:
+    type: ClusterIP
+media:
+  api:
+    service:
+      type: ClusterIP
+  ingress:
+    enabled: true
+    host: "media.beginity.com"
+seaweedfsService:
+  type: ClusterIP
+
+# Must be https and reachable from browsers and phones, or uploads and playback fail
+# on an https page (mixed content).
+mediaPublicUrl: "https://media.beginity.com"
+
+# Trust only the ingress controller and the web pods to report client addresses.
+# Narrow this to your cluster's real pod range (k3s default shown).
+trustedProxyCidrs: "10.42.0.0/16"
+
+backups:
+  enabled: true
+  retentionDays: 30
+
+# appEnv stays "development" while PostgreSQL and Redis run inside the cluster without
+# TLS: production mode refuses to start without sslmode=verify-full and rediss://.
+# What development mode still leaves on is GraphQL introspection. Switch to
+# "production" when the database and Redis connections are encrypted.
+appEnv: development

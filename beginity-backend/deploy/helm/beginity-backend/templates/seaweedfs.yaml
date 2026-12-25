@@ -1,0 +1,89 @@
+{{- if .Values.dependencies.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-seaweedfs
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: seaweedfs
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.dependencies.seaweedfs.persistence.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.dependencies.seaweedfs.persistence.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-seaweedfs
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: seaweedfs
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "beginity-backend.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: seaweedfs
+  template:
+    metadata:
+      labels:
+        {{- include "beginity-backend.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: seaweedfs
+    spec:
+      containers:
+        - name: seaweedfs
+          image: {{ .Values.dependencies.seaweedfs.image }}
+          imagePullPolicy: IfNotPresent
+          # Image ENTRYPOINT is `weed`; compose uses args-only `mini`, but k8s command replaces ENTRYPOINT.
+          command: ["weed", "mini", "-dir=/data", "-s3.config=/etc/seaweedfs/s3.json"]
+          ports:
+            - containerPort: 8333
+              name: s3
+          env:
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: S3_BUCKET
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: s3-config
+              mountPath: /etc/seaweedfs
+              readOnly: true
+          readinessProbe:
+            tcpSocket:
+              port: s3
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "beginity-backend.fullname" . }}-seaweedfs
+        - name: s3-config
+          secret:
+            secretName: {{ include "beginity-backend.fullname" . }}-seaweedfs-s3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-seaweedfs
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: seaweedfs
+spec:
+  type: {{ .Values.seaweedfsService.type }}
+  ports:
+    - port: {{ .Values.seaweedfsService.port }}
+      targetPort: s3
+      name: s3
+  selector:
+    {{- include "beginity-backend.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: seaweedfs
+{{- end }}

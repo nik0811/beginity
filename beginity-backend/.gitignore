@@ -1,0 +1,23 @@
+# Secrets and local settings. Only the example is committed.
+.env
+.env.*
+!.env.example
+
+# Build output and scratch
+/bin/
+/tmp/
+*.test
+*.out
+coverage.*
+evidence.jsonl
+
+# Local sign-in codes written by MAILER=dev-file
+.dev-mail/
+
+# Your own Helm overrides (hostnames, sizes). The .example files are committed.
+deploy/helm/**/values-production.yaml
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/

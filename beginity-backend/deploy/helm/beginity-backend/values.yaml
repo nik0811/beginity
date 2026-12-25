@@ -1,0 +1,162 @@
+# Default values for beginity-backend on k3s (VPN/LAN).
+# Secrets are supplied at install time via --set-file / Secret (never commit them).
+
+nameOverride: ""
+fullnameOverride: "beginity-backend"
+
+# APP_ENV must stay "development" until Postgres/Redis TLS and HTTPS origins exist.
+# Production mode fail-closes without sslmode=verify-full, rediss://, HTTPS WEB_ORIGINS, and a real mailer (mailgun or smtp).
+appEnv: development
+
+# Public hostnames (VPN/LAN DNS → Traefik). TLS via Secret beginity-tls when enabled.
+publicHost: "app.beginity.com"
+apiHost: "api.beginity.com"
+assetsHost: "assets.beginity.com"
+tls:
+  enabled: true
+  secretName: beginity-tls
+# Origins/URLs used in env (scheme+host). Keep https:// while tls.enabled=true.
+webPublicOrigin: "https://app.beginity.com"
+# Extra CORS/CSRF origins (apex + any aliases). Joined with webPublicOrigin into WEB_ORIGINS.
+webExtraOrigins:
+  - "https://beginity.com"
+assetsPublicUrl: "https://assets.beginity.com"
+# Media control-plane stays on ServiceLB until a dedicated host exists.
+mediaPublicUrl: "http://192.168.110.101:8090"
+webPort: "3000"
+apiPort: "8080"
+mediaPort: "8090"
+s3Port: "8333"
+
+image:
+  # Built locally and imported into k3s node containerd (see deploy/helm/load-images.sh).
+  registry: ""
+  coreApi:
+    repository: beginity/core-api
+    tag: k3s
+    # Preloaded into node containerd via load-images.sh (not on Docker Hub).
+    pullPolicy: Never
+  mediaApi:
+    repository: beginity/media-api
+    tag: k3s
+    pullPolicy: Never
+  mediaWorker:
+    repository: beginity/media-worker
+    tag: k3s
+    pullPolicy: Never
+
+# When true, chart deploys Postgres/Redis/SeaweedFS inside the namespace.
+dependencies:
+  enabled: true
+  postgres:
+    image: postgres:16-alpine
+    persistence:
+      size: 20Gi
+      storageClass: local-path
+  redis:
+    image: redis:7-alpine
+    persistence:
+      size: 5Gi
+      storageClass: local-path
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.55
+    persistence:
+      size: 50Gi
+      storageClass: local-path
+
+api:
+  replicas: 1
+  # Where the API serves Prometheus metrics (/metrics), on its own port so they never go
+  # out through the public one. Empty keeps the default (127.0.0.1:9092, inside the pod
+  # only). Set "0.0.0.0:9092" to let a scraper in the cluster read them.
+  metricsAddr: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  # LoadBalancer uses k3s ServiceLB (same pattern as Traefik) — reachable on node LAN/VPN IPs.
+  service:
+    type: LoadBalancer
+    port: 8080
+  # Traefik Ingress (host-based). LoadBalancer ports remain as a fallback.
+  ingress:
+    enabled: true
+    className: traefik
+    hosts:
+      - host: "api.beginity.com"
+        paths:
+          - path: /
+            pathType: Prefix
+assets:
+  ingress:
+    enabled: true
+    className: traefik
+    host: "assets.beginity.com"
+
+media:
+  enabled: true
+  # HTTPS hostname for the media service (uploads and playback control). Off by default so
+  # the LAN setup keeps working. To turn it on: point the name at Traefik, include it in the
+  # TLS certificate, set enabled: true and set mediaPublicUrl to "https://<host>".
+  ingress:
+    enabled: false
+    className: traefik
+    host: "media.beginity.com"
+    # /v1 when media shares the API hostname; / on a dedicated media host.
+    path: "/"
+    # Defaults to tls.secretName.
+    tlsSecretName: ""
+  api:
+    replicas: 1
+    service:
+      type: LoadBalancer
+      port: 8090
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  worker:
+    replicas: 1
+    concurrency: 2
+    workSize: 4Gi
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "2"
+        memory: 4Gi
+
+seaweedfsService:
+  # Presigned upload/playback URLs need a LAN/VPN-reachable S3 endpoint.
+  type: LoadBalancer
+  port: 8333
+
+trustedProxyCidrs: "10.42.0.0/16,10.43.0.0/16"
+
+# Populated by install.sh from the local .env (not stored in git).
+secrets:
+  # Leave empty in values; install creates Secret beginity-backend-env
+  existingSecret: "beginity-backend-env"
+
+# Nightly pg_dump of the in-cluster PostgreSQL to its own volume (dependencies.enabled only).
+# The volume is on this machine: also copy the dumps elsewhere (docs/RUNBOOK.md).
+backups:
+  enabled: true
+  # 21:30 UTC = 03:00 IST.
+  schedule: "30 21 * * *"
+  retentionDays: 14
+  persistence:
+    size: 20Gi
+    storageClass: local-path
+
+persistence:
+  devMail:
+    size: 1Gi
+    storageClass: local-path

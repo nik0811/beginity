@@ -1,0 +1,39 @@
+{{- if and .Values.media.enabled .Values.media.ingress.enabled }}
+# Serves the media service over HTTPS. Browsers refuse to call a plain-http media
+# address from an https page, so profile photos, banners, uploads and playback need
+# this (and mediaPublicUrl set to the same https origin) once the web app is on HTTPS.
+# path defaults to /. Use /v1 when the media routes share the API hostname, which
+# already has DNS and a certificate.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-media
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: media-api
+  annotations:
+    # Traefik uses rule length as the default priority, so a short explicit
+    # value loses to the API catch-all on /. Keep this well above that.
+    traefik.ingress.kubernetes.io/router.priority: "100"
+spec:
+  {{- if .Values.media.ingress.className }}
+  ingressClassName: {{ .Values.media.ingress.className }}
+  {{- end }}
+  {{- if .Values.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.media.ingress.host | quote }}
+      secretName: {{ .Values.media.ingress.tlsSecretName | default .Values.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.media.ingress.host | quote }}
+      http:
+        paths:
+          - path: {{ .Values.media.ingress.path | default "/" }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "beginity-backend.fullname" . }}-media-api
+                port:
+                  number: {{ .Values.media.api.service.port }}
+{{- end }}

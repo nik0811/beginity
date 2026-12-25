@@ -1,0 +1,3 @@
+BEGIN;
+ALTER TABLE moderation_cases DROP COLUMN IF EXISTS payload;
+COMMIT;

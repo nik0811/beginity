@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1.7
+# Media service images. Built and exercised through the root docker-compose.yml;
+# not yet scanned or pinned by digest, do both in CI before production.
+FROM golang:1.27.5 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o /out/media-api ./cmd/media-api && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o /out/media-worker ./cmd/media-worker && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o /out/media-migrate ./cmd/media-migrate
+
+# Control plane: no FFmpeg, no shell.
+FROM gcr.io/distroless/static-debian13:nonroot AS media-api
+COPY --from=build /out/media-api /out/media-migrate /
+USER nonroot:nonroot
+ENV APP_ENV=production MEDIA_HTTP_ADDR=0.0.0.0:8090 MEDIA_METRICS_ADDR=0.0.0.0:9090
+EXPOSE 8090 9090
+ENTRYPOINT ["/media-api"]
+
+# Workers: FFmpeg from Debian, non-root, read-only root FS with a writable
+# scratch volume at /work. Pin by digest in CI.
+FROM debian:13-slim AS media-worker
+# Packages are fetched over HTTPS: plain HTTP to the Debian mirror is throttled
+# or blocked on some networks. The slim image ships no CA bundle, so the build
+# stage's is borrowed (and named to apt explicitly) until the ca-certificates
+# package replaces it.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources && \
+    echo 'Acquire::https::CAInfo "/etc/ssl/certs/ca-certificates.crt";' > /etc/apt/apt.conf.d/99-https-ca && \
+    apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates && \
+    rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-https-ca && \
+    useradd --system --uid 10001 --home /work media && mkdir -p /work && chown media /work
+COPY --from=build /out/media-worker /usr/local/bin/media-worker
+USER 10001
+ENV APP_ENV=production MEDIA_TMP_DIR=/work MEDIA_FFMPEG=/usr/bin/ffmpeg MEDIA_FFPROBE=/usr/bin/ffprobe MEDIA_WORKER_METRICS_ADDR=0.0.0.0:9091
+ENTRYPOINT ["/usr/local/bin/media-worker"]

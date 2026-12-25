@@ -1,0 +1,126 @@
+name: beginity-backend-local
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?copy .env.example to .env first}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      BEGINITY_RUNTIME_PASSWORD: ${BEGINITY_RUNTIME_PASSWORD:?set BEGINITY_RUNTIME_PASSWORD}
+      BEGINITY_MEDIA_DB_PASSWORD: ${BEGINITY_MEDIA_DB_PASSWORD:?set BEGINITY_MEDIA_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - beginity_postgres:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}", "--protected-mode", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - beginity_redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.55
+    restart: unless-stopped
+    # Two storage identities come from seaweedfs-s3.local.json: the admin, and
+    # the media service limited to its own bucket. Their keys are the
+    # local-only values from .env.example (S3_* and MEDIA_S3_*); if you change
+    # one, change the other. Without this file the media service's key is
+    # unknown to storage and every upload is refused.
+    command: ["mini", "-dir=/data", "-s3.config=/etc/seaweedfs/s3.json"]
+    environment:
+      S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET}
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - beginity_seaweedfs:/data
+      - ./seaweedfs-s3.local.json:/etc/seaweedfs/s3.json:ro
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+
+  # Media service (independent of the core API). Images built from Dockerfile.media.
+  media-api:
+    build: { context: .., dockerfile: Dockerfile.media, target: media-api }
+    profiles: ["media"]
+    environment:
+      APP_ENV: development
+      MEDIA_HTTP_ADDR: 0.0.0.0:8090
+      MEDIA_METRICS_ADDR: 0.0.0.0:9090
+      MEDIA_DATABASE_URL: ${MEDIA_DATABASE_URL_DOCKER:?set MEDIA_DATABASE_URL_DOCKER}
+      MEDIA_REDIS_URL: redis://default:${REDIS_PASSWORD}@redis:6379/0
+      MEDIA_S3_ENDPOINT: http://seaweedfs:8333
+      MEDIA_S3_PUBLIC_ENDPOINT: http://127.0.0.1:8333
+      MEDIA_S3_BUCKET: ${S3_BUCKET}
+      MEDIA_S3_ACCESS_KEY_ID: ${MEDIA_S3_ACCESS_KEY_ID:?set MEDIA_S3_ACCESS_KEY_ID}
+      MEDIA_S3_SECRET_ACCESS_KEY: ${MEDIA_S3_SECRET_ACCESS_KEY:?set MEDIA_S3_SECRET_ACCESS_KEY}
+      MEDIA_S3_PATH_STYLE: "true"
+      MEDIA_GRANT_PUBLIC_KEYS: ${MEDIA_GRANT_PUBLIC_KEYS:?set MEDIA_GRANT_PUBLIC_KEYS}
+      MEDIA_SESSION_KEY: ${MEDIA_SESSION_KEY:?set MEDIA_SESSION_KEY}
+      MEDIA_PLAYBACK_KEY: ${MEDIA_PLAYBACK_KEY:?set MEDIA_PLAYBACK_KEY}
+      MEDIA_PUBLIC_BASE_URL: http://127.0.0.1:8090
+      MEDIA_WEB_ORIGINS: ${WEB_ORIGINS}
+    ports: ["127.0.0.1:8090:8090"]
+    depends_on: [postgres, redis, seaweedfs]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    networks: [backend]
+
+  media-worker:
+    build: { context: .., dockerfile: Dockerfile.media, target: media-worker }
+    profiles: ["media"]
+    environment:
+      APP_ENV: development
+      MEDIA_DATABASE_URL: ${MEDIA_DATABASE_URL_DOCKER:?set MEDIA_DATABASE_URL_DOCKER}
+      MEDIA_REDIS_URL: redis://default:${REDIS_PASSWORD}@redis:6379/0
+      MEDIA_S3_ENDPOINT: http://seaweedfs:8333
+      MEDIA_S3_BUCKET: ${S3_BUCKET}
+      MEDIA_S3_ACCESS_KEY_ID: ${MEDIA_S3_ACCESS_KEY_ID}
+      MEDIA_S3_SECRET_ACCESS_KEY: ${MEDIA_S3_SECRET_ACCESS_KEY}
+      MEDIA_S3_PATH_STYLE: "true"
+      MEDIA_GRANT_PUBLIC_KEYS: ${MEDIA_GRANT_PUBLIC_KEYS}
+      MEDIA_SESSION_KEY: ${MEDIA_SESSION_KEY}
+      MEDIA_PLAYBACK_KEY: ${MEDIA_PLAYBACK_KEY}
+      MEDIA_PUBLIC_BASE_URL: http://127.0.0.1:8090
+      MEDIA_WORKER_CONCURRENCY: "2"
+    tmpfs: ["/work:size=8g"]
+    depends_on: [postgres, seaweedfs]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    networks: [backend]
+
+volumes:
+  beginity_postgres:
+  beginity_redis:
+  beginity_seaweedfs:
+
+networks:
+  backend:
+    driver: bridge

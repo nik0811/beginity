@@ -1,0 +1,33 @@
+{{- if and .Values.dependencies.enabled .Values.assets.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-assets
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: assets
+  annotations:
+    # S3/SeaweedFS static + presigned object traffic.
+    traefik.ingress.kubernetes.io/router.priority: "10"
+spec:
+  {{- if .Values.assets.ingress.className }}
+  ingressClassName: {{ .Values.assets.ingress.className }}
+  {{- end }}
+  {{- if .Values.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.assets.ingress.host | quote }}
+      secretName: {{ .Values.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.assets.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "beginity-backend.fullname" . }}-seaweedfs
+                port:
+                  number: {{ .Values.seaweedfsService.port }}
+{{- end }}

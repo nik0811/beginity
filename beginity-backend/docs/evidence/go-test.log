@@ -1,0 +1,114 @@
+=== RUN   TestLoadFailsClosedWithoutEnvironment
+--- PASS: TestLoadFailsClosedWithoutEnvironment (0.00s)
+=== RUN   TestLoadRequiresStrictProductionTransport
+--- PASS: TestLoadRequiresStrictProductionTransport (0.00s)
+=== RUN   TestLoadRejectsWildcardOrigins
+--- PASS: TestLoadRejectsWildcardOrigins (0.00s)
+=== RUN   TestLoadAcceptsStrictProductionConfig
+--- PASS: TestLoadAcceptsStrictProductionConfig (0.00s)
+PASS
+ok  	github.com/beginity/backend/internal/config	0.002s
+=== RUN   TestRoundTrip
+--- PASS: TestRoundTrip (0.00s)
+=== RUN   TestRejections
+--- PASS: TestRejections (0.00s)
+=== RUN   TestIssueValidation
+--- PASS: TestIssueValidation (0.00s)
+=== RUN   TestKeyRotation
+--- PASS: TestKeyRotation (0.00s)
+PASS
+ok  	github.com/beginity/backend/internal/grant	0.005s
+=== RUN   TestPodcastLoudnessNormalization
+    processing_it_test.go:114: loudness before -49.2 LUFS → after -16.0 LUFS (target -16)
+--- PASS: TestPodcastLoudnessNormalization (3.21s)
+=== RUN   TestImageSanitization
+--- PASS: TestImageSanitization (0.54s)
+=== RUN   TestMaliciousAndInvalidMedia
+--- PASS: TestMaliciousAndInvalidMedia (1.82s)
+=== RUN   TestIntegrityTamperDetected
+--- PASS: TestIntegrityTamperDetected (0.28s)
+=== RUN   TestQueueRetryDeadLetterAndLeaseRecovery
+--- PASS: TestQueueRetryDeadLetterAndLeaseRecovery (2.95s)
+=== RUN   TestJanitorReclaimsAbandonedUploads
+--- PASS: TestJanitorReclaimsAbandonedUploads (0.03s)
+=== RUN   TestAuthorizationMatrix
+--- PASS: TestAuthorizationMatrix (1.31s)
+=== RUN   TestPresignedURLBinding
+--- PASS: TestPresignedURLBinding (0.14s)
+=== RUN   TestQuotasAndRateLimits
+--- PASS: TestQuotasAndRateLimits (0.14s)
+=== RUN   TestHLSLadderAndSegmentAlignment
+--- PASS: TestHLSLadderAndSegmentAlignment (27.18s)
+=== RUN   TestAdaptiveStreamingOver4G
+    streaming_it_test.go:333: 4g-good  startup=438ms rebuffers=0 (0ms) avg=3914kbps choices=[426x240 854x480 854x480 1920x1080 1920x1080 1920x1080 1920x1080 1920x1080 1920x1080 1920x1080]
+    streaming_it_test.go:333: 4g-typ   startup=1197ms rebuffers=0 (0ms) avg=1038kbps choices=[426x240 426x240 640x360 640x360 854x480 854x480 854x480 854x480 854x480 854x480]
+    streaming_it_test.go:333: 4g-poor  startup=2248ms rebuffers=0 (0ms) avg=386kbps choices=[426x240 426x240 426x240 426x240 426x240 426x240 426x240 426x240 426x240 426x240]
+    streaming_it_test.go:347: drop     startup=676ms rebuffers=2 (2142ms) abandons=2 choices=[426x240 640x360 1280x720 426x240 426x240 426x240 426x240 426x240 426x240 426x240]
+--- PASS: TestAdaptiveStreamingOver4G (148.51s)
+=== RUN   TestUploadProcessPlay
+--- PASS: TestUploadProcessPlay (14.36s)
+=== RUN   TestResumeAfterAppRestart
+    upload_it_test.go:97: killed at 20971520/41943040 bytes (4 parts in storage)
+--- PASS: TestResumeAfterAppRestart (100.37s)
+=== RUN   TestUploadAcross4GProfiles
+=== RUN   TestUploadAcross4GProfiles/4g-good
+    upload_it_test.go:180: 4g-good: 30706885 bytes in 21.7s → 11320 kbps of 12000 kbps uplink (94%), retries=0 resets=0 stalls=40 maxConc=5
+=== RUN   TestUploadAcross4GProfiles/4g-typ
+    upload_it_test.go:180: 4g-typ: 16512196 bytes in 27.841s → 4745 kbps of 5000 kbps uplink (95%), retries=0 resets=0 stalls=112 maxConc=4
+=== RUN   TestUploadAcross4GProfiles/4g-poor
+    upload_it_test.go:180: 4g-poor: 6315572 bytes in 1m7.395s → 750 kbps of 1500 kbps uplink (50%), retries=0 resets=0 stalls=120 maxConc=3
+--- PASS: TestUploadAcross4GProfiles (146.69s)
+=== RUN   TestHandoverDuringUpload
+    upload_it_test.go:232: handover: 1m44.476s total, 23625728 bytes resent (46.9%), retries=12
+--- PASS: TestHandoverDuringUpload (105.11s)
+=== RUN   TestCompleteIsIdempotent
+--- PASS: TestCompleteIsIdempotent (0.09s)
+=== RUN   TestCreateIsIdempotentPerGrant
+--- PASS: TestCreateIsIdempotentPerGrant (0.01s)
+PASS
+ok  	github.com/beginity/backend/internal/media	552.768s
+=== RUN   TestBandwidthCap
+    netsim_test.go:67: sent 2097152 bytes in 2.097166697s = 8.00 Mbps (target 8)
+--- PASS: TestBandwidthCap (2.10s)
+=== RUN   TestLatency
+    netsim_test.go:87: avg RTT 120.472899ms (target 120ms)
+--- PASS: TestLatency (0.60s)
+=== RUN   TestBlackoutKillsAndRefuses
+--- PASS: TestBlackoutKillsAndRefuses (0.35s)
+=== RUN   TestLossSlowsThroughput
+    netsim_test.go:136: 3% loss: 2.29 Mbps on a 20 Mbps link, 36 stalls
+--- PASS: TestLossSlowsThroughput (7.32s)
+PASS
+ok  	github.com/beginity/backend/internal/netsim	10.375s
+=== RUN   TestGraphQLPostHealthQuery
+--- PASS: TestGraphQLPostHealthQuery (0.00s)
+=== RUN   TestGraphQLRejectsGETTransport
+--- PASS: TestGraphQLRejectsGETTransport (0.00s)
+=== RUN   TestGraphQLIntrospectionIsDevelopmentOnly
+--- PASS: TestGraphQLIntrospectionIsDevelopmentOnly (0.00s)
+PASS
+ok  	github.com/beginity/backend/internal/transport/graphqlserver	0.006s
+=== RUN   TestCORSAllowsOnlyConfiguredOrigin
+--- PASS: TestCORSAllowsOnlyConfiguredOrigin (0.00s)
+=== RUN   TestCORSPreflightDoesNotAllowCredentials
+--- PASS: TestCORSPreflightDoesNotAllowCredentials (0.00s)
+=== RUN   TestBodyLimitRejectsOversizedRequest
+--- PASS: TestBodyLimitRejectsOversizedRequest (0.00s)
+=== RUN   TestRequestIDIsGeneratedAndAddedToContext
+--- PASS: TestRequestIDIsGeneratedAndAddedToContext (0.00s)
+=== RUN   TestSecurityHeadersAreSet
+--- PASS: TestSecurityHeadersAreSet (0.00s)
+=== RUN   TestRecoveryDoesNotWritePanicDetails
+--- PASS: TestRecoveryDoesNotWritePanicDetails (0.00s)
+PASS
+ok  	github.com/beginity/backend/internal/transport/httpmiddleware	0.006s
+EXIT 0 (go test ./... with BEGINITY_MEDIA_IT=1; identity suite run separately with BEGINITY_CORE_IT=1: 8/8 PASS)
+--- PASS: TestSignUpVerifyAndViewer (0.03s)
+--- PASS: TestCodeRules (0.02s)
+--- PASS: TestNoAccountEnumeration (0.01s)
+--- PASS: TestRefreshRotationAndReuseDetection (0.01s)
+--- PASS: TestSessionsRevocationAndCrossUser (0.02s)
+--- PASS: TestMediaGrantRequiresAuthAndBindsUser (0.01s)
+--- PASS: TestSignInRateLimit (0.01s)
+--- PASS: TestValidationErrorsMapToFields (0.00s)
+ok  	github.com/beginity/backend/internal/identity	0.114s

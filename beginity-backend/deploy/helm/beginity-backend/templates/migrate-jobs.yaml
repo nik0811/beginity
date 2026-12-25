@@ -1,0 +1,97 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-migrate
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        {{- include "beginity-backend.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: OnFailure
+      initContainers:
+        - name: wait-postgres
+          image: {{ .Values.dependencies.postgres.image }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+            - |
+              until pg_isready -h {{ include "beginity-backend.fullname" . }}-postgres -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"; do
+                echo waiting for postgres
+                sleep 2
+              done
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: POSTGRES_USER
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: POSTGRES_DB
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: POSTGRES_PASSWORD
+      containers:
+        - name: migrate
+          image: {{ include "beginity-backend.image" (dict "root" . "repository" .Values.image.coreApi.repository "tag" .Values.image.coreApi.tag) }}
+          imagePullPolicy: {{ .Values.image.coreApi.pullPolicy }}
+          command: ["/beginity-migrate", "up"]
+          env:
+            - name: APP_ENV
+              value: {{ .Values.appEnv | quote }}
+            - name: MIGRATION_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MIGRATION_DATABASE_URL
+---
+{{- if .Values.media.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-media-migrate
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: media-migrate
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        {{- include "beginity-backend.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: media-migrate
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: media-migrate
+          image: {{ include "beginity-backend.image" (dict "root" . "repository" .Values.image.mediaApi.repository "tag" .Values.image.mediaApi.tag) }}
+          imagePullPolicy: {{ .Values.image.mediaApi.pullPolicy }}
+          command: ["/media-migrate", "up"]
+          env:
+            - name: APP_ENV
+              value: {{ .Values.appEnv | quote }}
+            - name: MEDIA_MIGRATION_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_MIGRATION_DATABASE_URL
+{{- end }}

@@ -1,0 +1,344 @@
+{{- if .Values.media.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-media-api
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: media-api
+spec:
+  replicas: {{ .Values.media.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "beginity-backend.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: media-api
+  template:
+    metadata:
+      labels:
+        {{- include "beginity-backend.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: media-api
+    spec:
+      containers:
+        - name: media-api
+          image: {{ include "beginity-backend.image" (dict "root" . "repository" .Values.image.mediaApi.repository "tag" .Values.image.mediaApi.tag) }}
+          imagePullPolicy: {{ .Values.image.mediaApi.pullPolicy }}
+          ports:
+            - containerPort: 8090
+              name: http
+          env:
+            - name: APP_ENV
+              value: {{ .Values.appEnv | quote }}
+            - name: MEDIA_HTTP_ADDR
+              value: "0.0.0.0:8090"
+            - name: MEDIA_METRICS_ADDR
+              value: "127.0.0.1:9090"
+            - name: MEDIA_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_DATABASE_URL
+            - name: MEDIA_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_REDIS_URL
+            - name: MEDIA_S3_ENDPOINT
+              value: {{ printf "http://%s-seaweedfs:%v" (include "beginity-backend.fullname" .) .Values.seaweedfsService.port | quote }}
+            - name: MEDIA_S3_PUBLIC_ENDPOINT
+              value: {{ .Values.assetsPublicUrl | quote }}
+            - name: MEDIA_S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: S3_BUCKET
+            - name: MEDIA_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_S3_ACCESS_KEY_ID
+            - name: MEDIA_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_S3_SECRET_ACCESS_KEY
+            - name: MEDIA_S3_PATH_STYLE
+              value: "true"
+            - name: MEDIA_GRANT_PUBLIC_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_GRANT_PUBLIC_KEYS
+            - name: MEDIA_RECEIPT_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_RECEIPT_KEY_ID
+            - name: MEDIA_RECEIPT_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_RECEIPT_SIGNING_KEY
+            - name: MEDIA_SESSION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_SESSION_KEY
+            - name: MEDIA_PLAYBACK_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_PLAYBACK_KEY
+            - name: MEDIA_DELIVERY_MODE
+              value: "presigned"
+            - name: MEDIA_PUBLIC_BASE_URL
+              value: {{ .Values.mediaPublicUrl | quote }}
+            - name: MEDIA_WEB_ORIGINS
+              {{- $extras := .Values.webExtraOrigins | default list }}
+              {{- $origins := concat (list .Values.webPublicOrigin) $extras (list (printf "http://localhost:%s" (.Values.webPort | toString)) (printf "http://127.0.0.1:%s" (.Values.webPort | toString))) }}
+              value: {{ join "," $origins | quote }}
+            - name: MEDIA_WORKER_CONCURRENCY
+              value: {{ .Values.media.worker.concurrency | quote }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.media.api.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-media-api
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: media-api
+spec:
+  type: {{ .Values.media.api.service.type }}
+  ports:
+    - port: {{ .Values.media.api.service.port }}
+      targetPort: http
+      name: http
+  selector:
+    {{- include "beginity-backend.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: media-api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-media-worker
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: media-worker
+spec:
+  replicas: {{ .Values.media.worker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "beginity-backend.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: media-worker
+  template:
+    metadata:
+      labels:
+        {{- include "beginity-backend.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: media-worker
+    spec:
+      containers:
+        - name: media-worker
+          image: {{ include "beginity-backend.image" (dict "root" . "repository" .Values.image.mediaWorker.repository "tag" .Values.image.mediaWorker.tag) }}
+          imagePullPolicy: {{ .Values.image.mediaWorker.pullPolicy }}
+          env:
+            - name: APP_ENV
+              value: {{ .Values.appEnv | quote }}
+            - name: MEDIA_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_DATABASE_URL
+            - name: MEDIA_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_REDIS_URL
+            - name: MEDIA_S3_ENDPOINT
+              value: {{ printf "http://%s-seaweedfs:%v" (include "beginity-backend.fullname" .) .Values.seaweedfsService.port | quote }}
+            - name: MEDIA_S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: S3_BUCKET
+            - name: MEDIA_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_S3_ACCESS_KEY_ID
+            - name: MEDIA_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_S3_SECRET_ACCESS_KEY
+            - name: MEDIA_S3_PATH_STYLE
+              value: "true"
+            - name: MEDIA_GRANT_PUBLIC_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_GRANT_PUBLIC_KEYS
+            - name: MEDIA_RECEIPT_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_RECEIPT_KEY_ID
+            - name: MEDIA_RECEIPT_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_RECEIPT_SIGNING_KEY
+            - name: MEDIA_SESSION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_SESSION_KEY
+            - name: MEDIA_PLAYBACK_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_PLAYBACK_KEY
+            - name: MEDIA_PUBLIC_BASE_URL
+              value: {{ .Values.mediaPublicUrl | quote }}
+            - name: MEDIA_WORKER_CONCURRENCY
+              value: {{ .Values.media.worker.concurrency | quote }}
+            - name: MEDIA_TMP_DIR
+              value: /work
+            # The models that look at photos and video frames (AI_VISION_MODEL) and listen to
+            # podcasts and soundtracks (AI_AUDIO_MODEL, judged by AI_MODEL). All optional:
+            # without them only the text of an upload is checked.
+            - name: AI_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_BASE_URL
+                  optional: true
+            - name: AI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_API_KEY
+                  optional: true
+            - name: AI_VISION_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_VISION_MODEL
+                  optional: true
+            - name: AI_VISION_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_VISION_BASE_URL
+                  optional: true
+            - name: AI_VISION_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_VISION_API_KEY
+                  optional: true
+            - name: AI_VISION_TIMEOUT_MS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_VISION_TIMEOUT_MS
+                  optional: true
+            - name: AI_VISION_THINKING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_VISION_THINKING
+                  optional: true
+            - name: AI_MODERATION_ON_ERROR
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_MODERATION_ON_ERROR
+                  optional: true
+            - name: MEDIA_VISION_FRAMES
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_VISION_FRAMES
+                  optional: true
+            - name: MEDIA_VISION_WAIT_MINUTES
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_VISION_WAIT_MINUTES
+                  optional: true
+            - name: AI_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_MODEL
+                  optional: true
+            - name: AI_THINKING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_THINKING
+                  optional: true
+            - name: AI_AUDIO_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_AUDIO_MODEL
+                  optional: true
+            - name: AI_AUDIO_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_AUDIO_BASE_URL
+                  optional: true
+            - name: AI_AUDIO_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_AUDIO_API_KEY
+                  optional: true
+            - name: AI_AUDIO_TIMEOUT_MS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_AUDIO_TIMEOUT_MS
+                  optional: true
+          volumeMounts:
+            - name: work
+              mountPath: /work
+          resources:
+            {{- toYaml .Values.media.worker.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: {{ .Values.media.worker.workSize }}
+{{- end }}

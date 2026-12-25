@@ -1,0 +1,8 @@
+The place names in places.tsv.gz come from GeoNames (https://www.geonames.org) and are
+licensed under Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
+They reached this repository through two packages that redistribute GeoNames data:
+"geonamescache" (Python, MIT) for places and countries, and "cities.json" (npm, CC BY 4.0)
+for the names of states and provinces. gen/build.py turns them into places.tsv.gz.
+
+The licence asks that GeoNames is credited where the data is used. The web app credits it
+at the foot of its privacy and terms pages.

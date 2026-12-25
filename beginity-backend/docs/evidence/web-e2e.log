@@ -1,0 +1,14 @@
+✔ uploads a real video over typical 4G and it is transcoded (33379.869834ms)
+✔ resumes after the tab is closed mid-upload (new client, persisted session) (73325.267484ms)
+✔ pause and resume (30033.222745ms)
+✔ survives a Wi-Fi → 4G handover with a 4 s dead zone (78771.897389ms)
+✔ poor 4G with resets and loss still completes (104430.656327ms)
+✔ cancel deletes the server session (2558.318177ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 322633.822671

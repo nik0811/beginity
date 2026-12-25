@@ -1,0 +1,143 @@
+"""
+Beginity core API. Authentication: `Authorization: Bearer <accessToken>`
+from verifyEmailCode / refreshSession. Media bytes never pass through this API;
+the media service accepts short-lived grants minted here.
+"""
+type Query {
+  """Reports that the GraphQL process is responding. Does not reveal dependency state."""
+  health: String!
+  """The signed-in account, or null when unauthenticated."""
+  viewer: Viewer
+  """Active device sessions for the signed-in account."""
+  sessions: [DeviceSession!]!
+}
+
+type Mutation {
+  """
+  Sends a one-time code by email. Always succeeds for well-formed input so it
+  cannot be used to discover which emails have accounts.
+  """
+  startEmailSignIn(input: StartEmailSignInInput!): Boolean!
+  verifyEmailCode(input: VerifyEmailCodeInput!): AuthSession!
+  """Rotates both tokens. Reusing an old refresh token revokes the device family."""
+  refreshSession(refreshToken: String!): AuthSession!
+  signOut: Boolean!
+  """Signs out every device, including this one. Returns how many sessions ended."""
+  signOutEverywhere: Int!
+  revokeSession(id: ID!): Boolean!
+  """
+  Registers this device's biometric public key. The private key stays on the
+  device, inside the OS keychain, and is only used after Face ID or a fingerprint.
+  """
+  registerBiometricDevice(input: RegisterBiometricDeviceInput!): BiometricDevice!
+  """Stops biometric sign-in for one of the signed-in account's devices."""
+  revokeBiometricDevice(id: ID!): Boolean!
+  """
+  Begins a one-time biometric sign-in for a device registered earlier.
+  The challenge expires in two minutes and works once.
+  """
+  startBiometricLogin(deviceId: ID!): BiometricChallenge!
+  """
+  Turns a signature of the challenge into a normal device session.
+  The signed message is the UTF-8 string
+  `beginity.biometric.v1\\n<deviceId>\\n<challenge>`, where challenge is the
+  unpadded base64url string from startBiometricLogin.
+  """
+  completeBiometricLogin(input: CompleteBiometricLoginInput!): AuthSession!
+  """Grant for one resumable upload to the media service (expires in 10 minutes)."""
+  createMediaUploadGrant(kind: MediaKind!): MediaGrant!
+}
+
+scalar Int64
+
+enum SignInIntent {
+  SIGN_IN
+  SIGN_UP
+}
+
+enum MediaKind {
+  IMAGE
+  AVATAR
+  BANNER
+  SHORT
+  VIDEO
+  PODCAST
+}
+
+input StartEmailSignInInput {
+  email: String!
+  intent: SignInIntent!
+  """Required for SIGN_UP."""
+  name: String
+}
+
+input VerifyEmailCodeInput {
+  email: String!
+  code: String!
+  """Shown in the device list, e.g. "Pixel 8 · Beginity Android"."""
+  deviceLabel: String
+}
+
+type AuthSession {
+  accessToken: String!
+  refreshToken: String!
+  accessExpiresAt: String!
+  refreshExpiresAt: String!
+  isNewUser: Boolean!
+  viewer: Viewer!
+}
+
+type Viewer {
+  id: ID!
+  email: String!
+  emailVerified: Boolean!
+  role: String!
+  "Null until onboarding creates a profile."
+  profile: Profile
+  unreadNotifications: Int!
+  unreadMessages: Int!
+}
+
+type DeviceSession {
+  id: ID!
+  deviceLabel: String!
+  createdAt: String!
+  lastSeenAt: String!
+  current: Boolean!
+}
+
+input RegisterBiometricDeviceInput {
+  """Ed25519 public key: 32 bytes, unpadded base64url."""
+  publicKey: String!
+  """Shown when this device later opens a session, e.g. "iPhone · Beginity app"."""
+  deviceLabel: String
+}
+
+input CompleteBiometricLoginInput {
+  deviceId: ID!
+  challengeId: ID!
+  """The challenge string returned by startBiometricLogin."""
+  challenge: String!
+  """Ed25519 signature: 64 bytes, unpadded base64url."""
+  signature: String!
+}
+
+type BiometricDevice {
+  id: ID!
+  deviceLabel: String!
+  createdAt: String!
+}
+
+type BiometricChallenge {
+  challengeId: ID!
+  challenge: String!
+  expiresAt: String!
+}
+
+type MediaGrant {
+  token: String!
+  expiresAt: String!
+  maxBytes: Int64!
+  """Base URL of the media service, e.g. https://media.beginity.com"""
+  mediaBaseUrl: String!
+}

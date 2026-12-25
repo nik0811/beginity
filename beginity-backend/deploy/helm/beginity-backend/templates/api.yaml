@@ -1,0 +1,327 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-dev-mail
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.persistence.devMail.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.devMail.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-api
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "beginity-backend.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        {{- include "beginity-backend.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+    spec:
+      securityContext:
+        fsGroup: 65532
+      containers:
+        - name: api
+          image: {{ include "beginity-backend.image" (dict "root" . "repository" .Values.image.coreApi.repository "tag" .Values.image.coreApi.tag) }}
+          imagePullPolicy: {{ .Values.image.coreApi.pullPolicy }}
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: APP_ENV
+              value: {{ .Values.appEnv | quote }}
+            - name: HTTP_ADDR
+              value: "0.0.0.0:8080"
+            - name: TRUSTED_PROXY_CIDRS
+              value: {{ .Values.trustedProxyCidrs | quote }}
+            {{- if .Values.api.metricsAddr }}
+            - name: METRICS_ADDR
+              value: {{ .Values.api.metricsAddr | quote }}
+            {{- end }}
+            - name: WEB_ORIGINS
+              {{- $extras := .Values.webExtraOrigins | default list }}
+              {{- $origins := concat (list .Values.webPublicOrigin) $extras (list (printf "http://localhost:%s" (.Values.webPort | toString)) (printf "http://127.0.0.1:%s" (.Values.webPort | toString))) }}
+              value: {{ join "," $origins | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: REDIS_URL
+            - name: AUTH_PEPPER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AUTH_PEPPER
+            - name: PII_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: PII_ENCRYPTION_KEY
+            - name: MAILER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MAILER
+            - name: DEV_MAIL_DIR
+              value: /mail
+            - name: MAILGUN_DOMAIN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MAILGUN_DOMAIN
+                  optional: true
+            - name: MAILGUN_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MAILGUN_API_KEY
+                  optional: true
+            - name: MAILGUN_FROM
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MAILGUN_FROM
+                  optional: true
+            - name: MAILGUN_API_BASE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MAILGUN_API_BASE
+                  optional: true
+            - name: SMTP_ADDR
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: SMTP_ADDR
+                  optional: true
+            - name: SMTP_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: SMTP_USERNAME
+                  optional: true
+            - name: SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: SMTP_PASSWORD
+                  optional: true
+            - name: SMTP_FROM
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: SMTP_FROM
+                  optional: true
+            - name: TWILIO_ACCOUNT_SID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: TWILIO_ACCOUNT_SID
+                  optional: true
+            - name: TWILIO_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: TWILIO_AUTH_TOKEN
+                  optional: true
+            - name: TWILIO_FROM
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: TWILIO_FROM
+                  optional: true
+            # Automatic content check (AI_*) and who holds the admin role (ADMIN_EMAILS). All optional:
+            # without AI_BASE_URL and AI_MODEL nothing is screened before it is published.
+            - name: AI_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_BASE_URL
+                  optional: true
+            - name: AI_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_MODEL
+                  optional: true
+            - name: AI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_API_KEY
+                  optional: true
+            - name: AI_TIMEOUT_MS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_TIMEOUT_MS
+                  optional: true
+            - name: AI_THINKING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_THINKING
+                  optional: true
+            - name: AI_MODERATION_ON_ERROR
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_MODERATION_ON_ERROR
+                  optional: true
+            # A slower reasoning model for a second look at held text. Unset = off.
+            - name: AI_REASONING_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_REASONING_MODEL
+                  optional: true
+            - name: AI_REASONING_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_REASONING_BASE_URL
+                  optional: true
+            - name: AI_REASONING_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_REASONING_API_KEY
+                  optional: true
+            - name: AI_REASONING_TIMEOUT_MS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_REASONING_TIMEOUT_MS
+                  optional: true
+            - name: AI_REASONING_THINKING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: AI_REASONING_THINKING
+                  optional: true
+            - name: ADMIN_EMAILS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: ADMIN_EMAILS
+                  optional: true
+            - name: MEDIA_GRANT_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_GRANT_KEY_ID
+            - name: MEDIA_GRANT_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_GRANT_SIGNING_KEY
+            - name: MEDIA_RECEIPT_PUBLIC_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: MEDIA_RECEIPT_PUBLIC_KEYS
+            - name: MEDIA_PUBLIC_BASE_URL
+              value: {{ .Values.mediaPublicUrl | quote }}
+            - name: MEDIA_INTERNAL_URL
+              value: {{ printf "http://%s-media-api:%s" (include "beginity-backend.fullname" .) (.Values.media.api.service.port | toString) | quote }}
+          volumeMounts:
+            - name: mail
+              mountPath: /mail
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+      volumes:
+        - name: mail
+          persistentVolumeClaim:
+            claimName: {{ include "beginity-backend.fullname" . }}-dev-mail
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-api
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: {{ .Values.api.service.type }}
+  ports:
+    - port: {{ .Values.api.service.port }}
+      targetPort: http
+      name: http
+  selector:
+    {{- include "beginity-backend.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+{{- if .Values.api.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-api
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  {{- if .Values.api.ingress.className }}
+  ingressClassName: {{ .Values.api.ingress.className }}
+  {{- end }}
+  {{- if .Values.tls.enabled }}
+  tls:
+    - hosts:
+        {{- range .Values.api.ingress.hosts }}
+        {{- if .host }}
+        - {{ .host | quote }}
+        {{- end }}
+        {{- end }}
+      secretName: {{ .Values.tls.secretName }}
+  {{- end }}
+  rules:
+    {{- range .Values.api.ingress.hosts }}
+    - {{- if .host }}
+      host: {{ .host | quote }}
+      {{- end }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
+            backend:
+              service:
+                name: {{ include "beginity-backend.fullname" $ }}-api
+                port:
+                  number: {{ $.Values.api.service.port }}
+          {{- end }}
+    {{- end }}
+{{- end }}

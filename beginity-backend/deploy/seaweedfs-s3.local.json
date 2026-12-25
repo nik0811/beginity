@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "admin",
+      "credentials": [{ "accessKey": "beginity-local", "secretKey": "local-only-s3-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    },
+    {
+      "name": "media-service",
+      "credentials": [{ "accessKey": "beginity-media-local", "secretKey": "local-only-media-secret" }],
+      "actions": ["Read:beginity-media", "Write:beginity-media", "List:beginity-media"]
+    }
+  ]
+}

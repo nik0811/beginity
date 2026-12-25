@@ -1,0 +1,104 @@
+{{- if and .Values.dependencies.enabled .Values.backups.enabled }}
+# Nightly PostgreSQL dump to its own volume, with old dumps pruned.
+# This protects against a bad migration, a bad delete or a corrupted database.
+# It does NOT protect against losing the machine: copy the dumps somewhere else
+# as well (see docs/RUNBOOK.md, "Backups").
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-backups
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+  annotations:
+    # Uninstalling the release must not take the backups with it.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.backups.persistence.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.backups.persistence.size }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "beginity-backend.fullname" . }}-pg-backup
+  labels:
+    {{- include "beginity-backend.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backups.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- include "beginity-backend.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+          containers:
+            - name: pg-dump
+              image: {{ .Values.dependencies.postgres.image }}
+              imagePullPolicy: IfNotPresent
+              command:
+                - sh
+                - -ec
+                - |
+                  stamp=$(date -u +%Y%m%d-%H%M%S)
+                  file="/backups/beginity-$stamp.dump"
+                  pg_dump -h "$PGHOST" -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f "$file.partial"
+                  # A dump that cannot be listed is not a backup: fail the job instead of keeping it.
+                  pg_restore -l "$file.partial" > /dev/null
+                  mv "$file.partial" "$file"
+                  find /backups -name 'beginity-*.dump' -mtime +{{ .Values.backups.retentionDays | int }} -delete
+                  find /backups -name '*.partial' -mtime +1 -delete
+                  echo "backup written:"
+                  ls -lh "$file"
+                  echo "dumps kept: $(ls /backups/beginity-*.dump | wc -l)"
+              env:
+                - name: PGHOST
+                  value: {{ include "beginity-backend.fullname" . }}-postgres
+                - name: POSTGRES_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.secrets.existingSecret }}
+                      key: POSTGRES_USER
+                - name: POSTGRES_DB
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.secrets.existingSecret }}
+                      key: POSTGRES_DB
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.secrets.existingSecret }}
+                      key: POSTGRES_PASSWORD
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: {{ include "beginity-backend.fullname" . }}-backups
+{{- end }}
